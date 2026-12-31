@@ -1,0 +1,84 @@
+# 以太坊，12 秒一个区块
+# 这里是各链的固定参数，更新程序时会被覆盖。要跟踪的地址、通知和付费节点请写在 config.toml。
+fast_interval = 3
+log_interval = 6
+
+[chain]
+name = "Ethereum"
+chain_id = 1
+# 以太坊的"最终确认"要等约 15 分钟，太慢。等下一个区块出现后就处理，被重组的可能性很小
+confirmations = 1
+max_block_range = 500
+rescan_blocks = 10
+tx_url = "https://etherscan.io/tx/{tx}"
+address_url = "https://etherscan.io/address/{address}#internaltx"
+
+[nodes]
+# 免费公共节点，轮流使用，坏一个自动换下一个。每次能接受的批量太小的节点（如 dRPC）会拖慢速度，不放在这里
+free = [
+  "https://ethereum-rpc.publicnode.com",
+  "https://ethereum.reth.rs/rpc",
+  "https://eth-mainnet.public.blastapi.io",
+  "https://ethereum-rpc.blockreq.com/v1/rpc/public",
+  "https://rpc-eth.blockmachine.io",
+  "https://eth-mainnet.g.alchemy.com/public",
+  "https://eth.senseinode.com",
+  "https://eth.nodely.dev",
+]
+# 支持"不限代币"日志查询的免费节点
+free_logs = [
+  "https://eth.drpc.org",
+  "https://ethereum.reth.rs/rpc",
+  "https://ethereum-rpc.blockreq.com/v1/rpc/public",
+  "https://eth.api.pocket.network",
+  "https://eth.senseinode.com",
+  "https://ethereum-rpc.polkachu.com",
+  "https://eth.nodely.dev",
+]
+paid_price_per_request = 0.00002   # 仅用于估算费用
+paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+
+[native]
+symbol = "ETH"
+decimals = 18
+min_amount = 0.0003
+
+# 判断未知代币是否有真实流动性时，要查询的 DEX 工厂合约
+[dex]
+v2 = ["0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f"]    # Uniswap V2
+v3 = [{ factory = "0x1F98431c8aD98523631AE4a59f267346ea31F984", fees = [100, 500, 3000, 10000] }]    # Uniswap V3
+v4 = [{ kind = "uniswap", manager = "0x000000000004444c5dc75cB358380D2e3dE08A90", positions = "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e", state = "0x7ffe42c4a5deea5b0fec41c94c136cf115597227" }]    # 只用来识别流动性操作
+
+# 可信代币。单独转账时低于 min_amount 不提醒；quote 表示计价币；
+# min_liquidity 表示池子里至少有这么多计价币，才认为对应的未知代币有真实流动性
+[[tokens]]
+symbol = "USDT"
+contract = "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "USDC"
+contract = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "DAI"
+contract = "0x6B175474E89094C44Da98b954EedeAC495271d0F"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "WETH"
+contract = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+decimals = 18
+min_amount = 0.0003
+quote = true
+min_liquidity = 2

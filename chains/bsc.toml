@@ -1,0 +1,91 @@
+# BNB Smart Chain，约 0.45 秒一个区块
+# 这里是各链的固定参数，更新程序时会被覆盖。要跟踪的地址、通知和付费节点请写在 config.toml。
+# BSC 上的 USDT 和 USDC 精度是 18，与以太坊不同
+
+[chain]
+name = "BSC"
+chain_id = 56
+# 平时以链上的"最终确认"标记为准（约 1.5 秒）。只有这个标记停滞时，才改为等这么多个确认
+confirmations = 15
+max_block_range = 1000      # 单次日志查询的最大区块数，节点不接受时会自动缩小
+rescan_blocks = 100         # 每轮重扫最近多少个区块，弥补节点偶尔漏返回数据
+tx_url = "https://bscscan.com/tx/{tx}"
+address_url = "https://bscscan.com/address/{address}#internaltx"
+
+[nodes]
+# 免费公共节点，轮流使用，坏一个自动换下一个。每次能接受的批量太小的节点（如 dRPC）会拖慢速度，不放在这里
+free = [
+  "https://bsc-dataseed.bnbchain.org",
+  "https://bsc-dataseed1.defibit.io",
+  "https://bsc-dataseed1.ninicoin.io",
+  "https://bsc-rpc.publicnode.com",
+  "https://bsc-mainnet.public.blastapi.io",
+  "https://bsc-rpc.blockreq.com/v1/rpc/public",
+  "https://bnb-mainnet.g.alchemy.com/public",
+]
+# 支持"不限代币"日志查询的免费节点
+free_logs = [
+  "https://rpc-bsc.48.club",
+  "https://public-bsc-mainnet.fastnode.io",
+  "https://bsc-rpc.blockreq.com/v1/rpc/public",
+  "https://rpc-bsc.blockmachine.io",
+  "https://api.willow.tech/v1/rpc/56/public",
+]
+paid_price_per_request = 0.00002   # 仅用于估算费用
+paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+
+[native]
+symbol = "BNB"
+decimals = 18
+min_amount = 0.001
+
+# 判断未知代币是否有真实流动性时，要查询的 DEX 工厂合约
+[dex]
+v2 = ["0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73"]    # PancakeSwap V2
+v3 = [{ factory = "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", fees = [100, 500, 2500, 10000] }]    # PancakeSwap V3
+v4 = [    # 只用来识别流动性操作
+  { kind = "uniswap", manager = "0x28e2Ea090877bF75740558f6BFB36A5ffeE9e9dF", positions = "0x7A4a5c919aE2541AeD11041A1AEeE68f1287f95b", state = "0xd13Dd3D6E93f276FAFc9Db9E6BB47C1180aeE0c4" },
+  { kind = "infinity", manager = "0xa0FfB9c1CE1Fe56963B0321B32E7A0302114058b", positions = "0x55f4c8abA71A1e923edC303eb4fEfF14608cC226" },    # PancakeSwap
+]
+
+# 可信代币。单独转账时低于 min_amount 不提醒；quote 表示计价币；
+# min_liquidity 表示池子里至少有这么多计价币，才认为对应的未知代币有真实流动性
+[[tokens]]
+symbol = "USDT"
+contract = "0x55d398326f99059fF775485246999027B3197955"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "USDC"
+contract = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "USD1"
+contract = "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "FDUSD"
+contract = "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "WBNB"
+contract = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"
+decimals = 18
+min_amount = 0.001
+quote = true
+min_liquidity = 10

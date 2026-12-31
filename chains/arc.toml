@@ -1,0 +1,79 @@
+# Arc（Circle 的 L1），约 0.5 秒一个区块，用 USDC 支付手续费
+# 这里是各链的固定参数，更新程序时会被覆盖。要跟踪的地址、通知和付费节点请写在 config.toml。
+
+[chain]
+name = "Arc"
+chain_id = 5042
+confirmations = 2           # Arc 的区块出现时就已最终确认，这里只是备用
+max_block_range = 1000
+rescan_blocks = 100
+tx_url = "https://explorer.arc.io/tx/{tx}"
+address_url = "https://explorer.arc.io/address/{address}"
+
+[nodes]
+# 免费公共节点，轮流使用，坏一个自动换下一个。每次能接受的批量太小的节点（如 dRPC）会拖慢速度，不放在这里
+free = [
+  "https://rpc.mainnet.arc.io",
+  "https://rpc.blockdaemon.mainnet.arc.io",
+  "https://rpc.quicknode.mainnet.arc.io",
+  "https://arc-rpc.publicnode.com",
+  "https://arc-rpc.blockreq.com/v1/rpc/public",
+  "https://public-arc-mainnet.rpcnode.dev",
+]
+# 支持"不限代币"日志查询的免费节点
+free_logs = [
+  "https://rpc.blockdaemon.mainnet.arc.io",
+  "https://rpc.quicknode.mainnet.arc.io",
+  "https://rpc.mainnet.arc.io",
+  "https://arc-rpc.blockreq.com/v1/rpc/public",
+  "https://arc.nodely.dev",
+  "https://api.willow.tech/v1/rpc/5042/public",
+]
+paid_price_per_request = 0.00002   # 仅用于估算费用
+paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+
+# Arc 的主币就是 USDC：余额按 18 位精度，同一笔余额又能按 ERC-20（6 位精度）使用。
+# 每次变动都由系统地址 log 发出日志；mirror 是它的 ERC-20 合约，日志与前者重复，要忽略
+[native]
+symbol = "USDC"
+decimals = 18
+min_amount = 1
+log = "0xfffffffffffffffffffffffffffffffffffffffe"
+mirror = "0x3600000000000000000000000000000000000000"
+
+# 判断未知代币是否有真实流动性时，要查询的 DEX 工厂合约
+[dex]
+v2 = ["0x89e5DB8B5aA49aA85AC63f691524311AEB649eba"]    # Uniswap V2
+v3 = [{ factory = "0xf0db7b58379503491d857dB50AC9ece64c653918", fees = [100, 500, 3000, 10000] }]    # Uniswap V3
+slipstream = [{ factory = "0x7F83235643181E440433400a027618Cd50879751", spacings = [1, 10, 50, 100, 150, 200, 250] }]    # Aero
+v4 = [{ kind = "uniswap", manager = "0x8366a39CC670B4001A1121B8F6A443A643e40951", positions = "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B", state = "0xF3334192D15450CdD385c8B70e03f9A6bD9E673b" }]    # 只用来识别流动性操作
+
+# 可信代币。单独转账时低于 min_amount 不提醒；quote 表示计价币；
+# min_liquidity 表示池子里至少有这么多计价币，才认为对应的未知代币有真实流动性
+[[tokens]]
+symbol = "USDC"
+contract = "0x3600000000000000000000000000000000000000"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 3000
+
+[[tokens]]
+symbol = "EURC"
+contract = "0xbEf5f6d51CB62b58e6A8f77868681825C6fe21c1"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 3000
+
+[[tokens]]
+symbol = "WETH"
+contract = "0x128cC466B61f542da60c70e3aA11c10e19B84EDB"
+decimals = 18
+min_amount = 0.0003
+
+[[tokens]]
+symbol = "cirBTC"
+contract = "0x171A4217b86A807A64eB94757Db6849fb4bDbAA0"
+decimals = 8
+min_amount = 0.00001

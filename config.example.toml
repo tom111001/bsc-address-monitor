@@ -1,117 +1,58 @@
-# 复制为 config.toml 后修改。密钥请用 ${环境变量名} 引用，不要直接写在这里。
+# 复制为 config.toml 后修改。密钥请用 ${环境变量名} 引用，写在 .env 里，不要直接写在这里。
 # 任何地方都不需要填写私钥或助记词。
 
-poll_interval = 30          # 每轮扫描的间隔（秒），越短提醒越快，付费节点费用越高
+# 要监控的链，可选 bsc、ethereum、base、robinhood、arc。各链的节点和代币参数在 chains 目录
+chains = ["bsc", "ethereum", "base", "robinhood", "arc"]
+
 utc_offset_hours = 8        # 通知里显示的时区，8 为北京时间
 alert_after_seconds = 600   # 某个环节连续失败多久后告警
-database = "bsc.db"
+poll_interval = 60          # 付费节点多久核对一次（秒）。费用只由这一项决定：每条链、100 个以内的
+                            # 地址，60 秒约 0.058 美元/天，30 秒翻倍。没有付费节点时不起作用
+# 免费节点的扫描间隔（秒），决定提醒的快慢。不写时使用各链的推荐值
+# fast_interval = 1         # 钱包：主币进出，以及地址自己发起的买卖和转账
+# log_interval = 3          # 代币日志：由别人发起的代币转账
 
 # ---------- 要监控的地址（下面是示例，请换成你自己的） ----------
+# 同一个地址在各条链上通用，默认监控上面列出的所有链
 
 [[addresses]]
 label = "示例地址"
 address = "0x8894E0a0c962CB723c1976a4421c95949bE2D4E3"
 
 # [[addresses]]
-# label = "钱包 2"
+# label = "只看 Base 的钱包"
+# address = "0x..."
+# chains = ["base"]
+
+# 不监控、只想在消息里显示名字的地址，例如自己的交易所充值地址（可选）
+# [[contacts]]
+# label = "备用钱包"
 # address = "0x..."
 
-# ---------- 通知渠道 ----------
+# ---------- 通知渠道，所有链共用 ----------
 
 [[notifiers]]
 type = "console"            # 打印到屏幕，用于试运行
 
 [[notifiers]]
 type = "telegram"
-enabled = false             # 接 TG 时改为 true，并设置下面两个环境变量
+enabled = false             # 接 TG 时改为 true，并在 .env 里填写下面两项
 token = "${TELEGRAM_TOKEN}"
 chat_id = "${TELEGRAM_CHAT_ID}"
 
-# ---------- 节点 ----------
+# ---------- 付费节点（可选），每条链单独一个地址 ----------
+# 定时核对代币日志，补上免费节点漏掉的。把完整地址（含密钥）写进 .env，再去掉对应行的 #
 
-[nodes]
-# 免费公共节点：最新区块、BNB 余额、区块内容。轮流使用，坏一个自动换下一个
-free = [
-  "https://bsc-dataseed.bnbchain.org",
-  "https://bsc-dataseed1.defibit.io",
-  "https://bsc-dataseed1.ninicoin.io",
-  "https://bsc-rpc.publicnode.com",
-]
-# 支持"不限代币"日志查询的免费节点：没有付费节点、付费节点出问题或达到上限时使用
-free_logs = ["https://rpc-bsc.48.club", "https://public-bsc-mainnet.fastnode.io"]
-# 付费节点：只按监控地址查询代币转账。把 Ankr 的完整地址（含密钥）放进环境变量后启用
-# paid = "${ANKR_RPC_URL}"
-paid_price_per_request = 0.00002   # 仅用于估算费用
-paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+[paid]
+# bsc = "${ANKR_RPC_URL}"
+# ethereum = "${ANKR_ETHEREUM_URL}"
+# base = "${ANKR_BASE_URL}"
 
-# ---------- 链 ----------
+# ---------- 补充可信代币（可选） ----------
+# 某条链上被误当成垃圾隐藏的正常代币，加到这里以后就会提醒
 
-[chain]
-name = "BSC"
-chain_id = 56
-confirmations = 15          # 约 7 秒
-max_block_range = 1000      # 单次日志查询的最大区块数
-rescan_blocks = 100         # 每轮重扫最近多少个区块，弥补节点偶尔漏返回数据
-tx_url = "https://bscscan.com/tx/{tx}"
-address_url = "https://bscscan.com/address/{address}#internaltx"
-
-[native]
-symbol = "BNB"
-decimals = 18
-min_amount = 0.001
-
-# ---------- 识别真假代币 ----------
-# 所有代币都会识别。未知代币必须满足其一才提醒：监控地址自己发起的交易；
-# 或在 PancakeSwap 有真实流动性。其余视为垃圾空投或伪造转账，只记录不提醒。
-
-[dex]
-v2_factory = "0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73"
-v3_factory = "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865"
-v3_fees = [100, 500, 2500, 10000]
-
-# ---------- 可信代币 ----------
-# 单独转账时低于 min_amount 不提醒（买卖不受限制）。
-# quote = true 表示计价币：用它换别的代币算"买入"，换回它算"卖出"。
-# min_liquidity：池子里至少有这么多计价币，才认为对应的未知代币有真实流动性。
-# 被误当成垃圾隐藏的正常代币，也加到这里（不写 quote 和 min_liquidity）。
-# 注意 BSC 上的 USDT 和 USDC 精度是 18，与以太坊不同。
-
-[[tokens]]
-symbol = "USDT"
-contract = "0x55d398326f99059fF775485246999027B3197955"
-decimals = 18
-min_amount = 1
-quote = true
-min_liquidity = 5000
-
-[[tokens]]
-symbol = "USDC"
-contract = "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
-decimals = 18
-min_amount = 1
-quote = true
-min_liquidity = 5000
-
-[[tokens]]
-symbol = "USD1"
-contract = "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d"
-decimals = 18
-min_amount = 1
-quote = true
-min_liquidity = 5000
-
-[[tokens]]
-symbol = "FDUSD"
-contract = "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409"
-decimals = 18
-min_amount = 1
-quote = true
-min_liquidity = 5000
-
-[[tokens]]
-symbol = "WBNB"
-contract = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"
-decimals = 18
-min_amount = 0.001
-quote = true
-min_liquidity = 10
+# [[extra_tokens]]
+# chain = "bsc"
+# symbol = "ABC"
+# contract = "0x..."
+# decimals = 18

@@ -1,0 +1,86 @@
+# Base（以太坊 L2），约 0.2 秒一个区块
+# 这里是各链的固定参数，更新程序时会被覆盖。要跟踪的地址、通知和付费节点请写在 config.toml。
+
+[chain]
+name = "Base"
+chain_id = 8453
+# Base 的"最终确认"要等以太坊，约 20 分钟，太慢。区块由官方排序器依次产生，等几个区块就够
+confirmations = 5
+max_block_range = 1000      # 单次日志查询的最大区块数，节点不接受时会自动缩小
+rescan_blocks = 200         # 每轮重扫最近多少个区块，弥补节点偶尔漏返回数据
+tx_url = "https://basescan.org/tx/{tx}"
+address_url = "https://basescan.org/address/{address}#internaltx"
+
+[nodes]
+# 免费公共节点，轮流使用，坏一个自动换下一个。每次能接受的批量太小的节点（如 dRPC）会拖慢速度，不放在这里
+free = [
+  "https://mainnet.base.org",
+  "https://base-rpc.publicnode.com",
+  "https://base-mainnet.public.blastapi.io",
+  "https://base-rpc.blockreq.com/v1/rpc/public",
+  "https://rpc-base.blockmachine.io",
+  "https://base-mainnet.g.alchemy.com/public",
+  "https://base.nodely.dev",
+]
+# 支持"不限代币"日志查询的免费节点
+free_logs = [
+  "https://base-rpc.blockreq.com/v1/rpc/public",
+  "https://base.daybreak-rpc.network",
+  "https://base.public.blockpi.network/v1/rpc/public",
+  "https://base.api.pocket.network",
+  "https://rpc-base.blockmachine.io",
+  "https://base.nodely.dev",
+  "https://api.willow.tech/v1/rpc/8453/public",
+]
+paid_price_per_request = 0.00002   # 仅用于估算费用
+paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+
+[native]
+symbol = "ETH"
+decimals = 18
+min_amount = 0.0003
+
+# 判断未知代币是否有真实流动性时，要查询的 DEX 工厂合约
+[dex]
+v2 = ["0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6"]    # Uniswap V2
+v3 = [
+  { factory = "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", fees = [100, 200, 300, 400, 500, 3000, 10000] },    # Uniswap V3
+  { factory = "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", fees = [100, 500, 2500, 10000] },    # PancakeSwap V3
+]
+solidly = ["0x420DD381b31aEf6683db6B902084cB0FFECe40Da"]    # Aerodrome
+slipstream = [    # Aerodrome Slipstream，先后有四个版本
+  { factory = "0x9CB220581b91b0C83223012FE69688b92aD07a76", spacings = [1, 10, 50, 100, 150, 200, 250] },
+  { factory = "0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef", spacings = [1, 10, 50, 80, 100, 150, 200, 500, 2000] },
+  { factory = "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A", spacings = [1, 10, 50, 100, 200, 2000] },
+  { factory = "0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a", spacings = [1, 10, 50, 100, 200, 500, 2000] },
+]
+v4 = [    # 只用来识别流动性操作
+  { kind = "uniswap", manager = "0x498581fF718922c3f8e6A244956aF099B2652b2b", positions = "0x7C5f5A4bBd8fD63184577525326123B519429bDc", state = "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71" },
+  { kind = "infinity", manager = "0xa0FfB9c1CE1Fe56963B0321B32E7A0302114058b", positions = "0x55f4c8abA71A1e923edC303eb4fEfF14608cC226" },    # PancakeSwap
+]
+
+# 可信代币。单独转账时低于 min_amount 不提醒；quote 表示计价币；
+# min_liquidity 表示池子里至少有这么多计价币，才认为对应的未知代币有真实流动性
+[[tokens]]
+symbol = "USDC"
+contract = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "USDT"
+contract = "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 5000
+
+[[tokens]]
+symbol = "WETH"
+contract = "0x4200000000000000000000000000000000000006"
+decimals = 18
+min_amount = 0.0003
+quote = true
+min_liquidity = 2

@@ -1,0 +1,73 @@
+# Robinhood Chain（以太坊 L2，Arbitrum 技术），约 0.13 秒一个区块
+# 这里是各链的固定参数，更新程序时会被覆盖。要跟踪的地址、通知和付费节点请写在 config.toml。
+
+[chain]
+name = "Robinhood"
+chain_id = 4663
+# "最终确认"要等以太坊，约 18 分钟，太慢。区块由官方排序器依次产生，等几个区块就够
+confirmations = 5
+max_block_range = 2000      # 单次日志查询的最大区块数，节点不接受时会自动缩小
+rescan_blocks = 300         # 每轮重扫最近多少个区块，弥补节点偶尔漏返回数据
+tx_url = "https://robinhoodchain.blockscout.com/tx/{tx}"
+address_url = "https://robinhoodchain.blockscout.com/address/{address}"
+
+[nodes]
+# 免费公共节点，轮流使用，坏一个自动换下一个。每次能接受的批量太小的节点（如 dRPC）会拖慢速度，不放在这里
+free = [
+  "https://rpc.mainnet.chain.robinhood.com",
+  "https://robinhood-rpc.publicnode.com",
+  "https://robinhood-mainnet-rpc.blockreq.com/v1/rpc/public",
+  "https://robinhood.rpc.blxrbdn.com",
+  "https://robinhood.rpc.pinax.network",
+  "https://robinhood-chain.gateway.tenderly.co",
+]
+# 支持"不限代币"日志查询的免费节点
+free_logs = [
+  "https://rpc.mainnet.chain.robinhood.com",
+  "https://robinhood-mainnet-rpc.blockreq.com/v1/rpc/public",
+  "https://robinhood.api.pocket.network",
+  "https://robinhood.daybreak-rpc.network",
+  "https://robinhood.rpc.pinax.network",
+  "https://robinhood-chain.gateway.tenderly.co",
+  "https://api.willow.tech/v1/rpc/4663/public",
+]
+paid_price_per_request = 0.00002   # 仅用于估算费用
+paid_daily_limit = 10000           # 每天最多请求多少次，防止意外耗光余额
+
+[native]
+symbol = "ETH"
+decimals = 18
+min_amount = 0.0003
+
+# 判断未知代币是否有真实流动性时，要查询的 DEX 工厂合约
+[dex]
+v2 = ["0x8bcEaA40B9AcdfAedF85AdF4FF01F5Ad6517937f"]    # Uniswap V2
+v3 = [{ factory = "0x1f7d7550B1b028f7571E69A784071F0205FD2EfA", fees = [100, 500, 3000, 10000] }]    # Uniswap V3
+slipstream = [{ factory = "0xc63d7338c178e805c544B8f897066bD3BBcBE136", spacings = [1, 10, 50, 100, 150, 200, 250] }]    # Aero
+v4 = [{ kind = "uniswap", manager = "0x8366a39CC670B4001A1121B8F6A443A643e40951", positions = "0x58daec3116aae6d93017baaea7749052e8a04fa7", state = "0xF3334192D15450CdD385c8B70e03f9A6bD9E673b" }]    # 只用来识别流动性操作
+
+# 可信代币。单独转账时低于 min_amount 不提醒；quote 表示计价币；
+# min_liquidity 表示池子里至少有这么多计价币，才认为对应的未知代币有真实流动性
+[[tokens]]
+symbol = "USDG"
+contract = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168"
+decimals = 6
+min_amount = 1
+quote = true
+min_liquidity = 2000
+
+[[tokens]]
+symbol = "WETH"
+contract = "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73"
+decimals = 18
+min_amount = 0.0003
+quote = true
+min_liquidity = 1
+
+[[tokens]]
+symbol = "USDe"
+contract = "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34"
+decimals = 18
+min_amount = 1
+quote = true
+min_liquidity = 2000
