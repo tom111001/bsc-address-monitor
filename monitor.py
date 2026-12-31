@@ -68,6 +68,11 @@ BALANCE_OF, GET_PAIR, GET_POOL = "0x70a08231", "0xe6a43905", "0x1698ee82"
 # Aerodrome 查询池子的函数：按是否稳定币对，或按价格刻度间距
 GET_POOL_STABLE, GET_POOL_TICK = "0x79bc57d5", "0x28af8d0b"
 # Multicall3，各条 EVM 链上地址相同。公共节点限制合约查询和批量请求，必须合并成一次调用
+OWNER_OF = "0x6352211e"
+# V3 仓位合约的事件：增加、减少流动性和领取，第一个参数都是仓位编号
+NFT_EVENTS = {"0x3067048beee31b25b2f1681f88dac838c8bba36af25bfb2b7cf7473a5847e35f": "add",
+              "0x26f6a048ee9138f2c0ce266f322cb99228e8d619ae2bff30c67f8dcf9d2377b4": "remove",
+              "0x40d0efd1a53d60ecbf40971b9daf7dc90178c3aadc7aab1765632738fa8b8f01": "collect"}
 MULTICALL, AGGREGATE = "0xca11bde05977b3631167028862be2a173976ca11", "0x82ad56cb"
 GET_BALANCE = "0x4d2301cc"
 # 流动性池的事件。V3 类（Uniswap、PancakeSwap、Sushi、Aerodrome Slipstream）各家格式相同，V2 类也是
@@ -106,6 +111,7 @@ LIQUIDITY_TTL = 3600      # 有流动性的结果缓存多久（秒）
 NO_LIQUIDITY_TTL = 300    # 没有流动性的结果缓存多久，新币随时可能加池子
 RETRY_SECONDS = 15        # 某个通知渠道发送失败后，多久再试
 HOLD_SECONDS = 120        # 一笔交易的记录没凑齐时，入库后最多等多久再通知
+MERGE_SECONDS = 60        # 同一仓位在这段时间内的多次加仓合并成一条
 MASS_TRANSFERS = 100      # 一笔交易把同一种未知代币转给这么多个地址，视为群发空投
 DUST = Decimal("1e-9")    # 低于这个数量的代币视为粉尘
 GIVE_UP_SECONDS = 1800    # 一个地址持续定位失败这么久后，放弃明细，改报余额净变动
@@ -761,6 +767,11 @@ class Position:
     fee: Decimal | None   # 费率，百分比
     low: Decimal | None   # 价格区间，token0 以 token1 计价，已按精度换算。None 表示没有边界
     high: Decimal | None
+    number: str = ""      # 仓位编号，V2 没有
+    manager: str = ""     # 仓位合约，编号由它发行
+    owned: bool = False   # 仓位在监控地址名下
+    opened: bool = False  # 仓位是在这笔交易里新开的
+    dex: str = ""
 
 
 @dataclass
@@ -1106,7 +1117,8 @@ def read_v4(receipt, managers, read, decimals, logs=None):
     仓位不一定属于被监控的钱包（例如发射台替项目方存入），要由调用方对照钱包真实的代币进出。
     """
     trusted = {entry["manager"].lower(): entry for entry in managers}
-    events, prices, keys = [], {}, {}   # prices: (管理合约, 池子) -> [(日志序号, sqrtPriceX96)]
+    events, numbers = [], {}
+    prices, keys = {}, {}   # prices: (管理合约, 池子) -> [(日志序号, sqrtPriceX96)]
     swapped = set()
     for entry in receipt.get("logs") or []:
         try:
@@ -1128,6 +1140,7 @@ def read_v4(receipt, managers, read, decimals, logs=None):
             elif topics[0] == MODIFY_LIQUIDITY and len(words) >= 4 and (
                     _address(int(topics[2], 16)) == manager["positions"].lower()):
                 low, high, delta = map(_signed, words[:3])
+                numbers[index] = str(words[3])
                 if -MAX_TICK <= low < high <= MAX_TICK and len(pool[1]) == 66:
                     events.append((index, pool, manager, low, high, delta))
         except MALFORMED:
@@ -1150,7 +1163,9 @@ def read_v4(receipt, managers, read, decimals, logs=None):
         found.append(Position(
             "add" if delta > 0 else "remove" if delta < 0 else "collect", "V4", token0, token1, *amounts,
             Decimal(fee) / 10000 if fee <= 10**6 else None,
-            tick_price(low, spacing, shift), tick_price(high, spacing, shift)))
+            tick_price(low, spacing, shift), tick_price(high, spacing, shift),
+            number=numbers[index], manager=manager["positions"].lower(),
+            dex="Uniswap V4" if manager["kind"] == "uniswap" else "PancakeSwap Infinity"))
     return found
 
 
@@ -1452,9 +1467,12 @@ class Chain:
             if success and tx["input"][:10] not in PLAIN_CALLS:
                 causes.append((tx["hash"], receipt))
             if success and sender == address and tx["input"][:10] not in PLAIN_CALLS:
-                positions, shares = self.positions(receipt)
+                positions, shares = self.positions(receipt, address)
                 if positions:
                     found.append(Liquidity(tx["hash"], address, positions, shares))
+                if any(p.owned for p in positions):
+                    # 挪仓时资金可能不经过钱包。留一条数量为 0 的记录，保证会提醒
+                    found.append(self._native(tx["hash"], "lp", number, timestamp, 0, address, ""))
             for entry in receipt["logs"]:
                 parsed = self.parse(entry)
                 if parsed and not self.config.watched.keys().isdisjoint(parsed[1:3]):
@@ -1476,12 +1494,38 @@ class Chain:
 
     # ---- 流动性：从交易回执里识别添加、撤出和领取手续费
 
-    def positions(self, receipt):
+    def positions(self, receipt, address):
         """返回 (流动性操作, LP 份额代币)。新的池子类型在这里接入，例如 V4 的解码结果直接加进 found。"""
         found, shares = self._pool_positions(receipt["logs"])
         if self.config.v4:
             found += read_v4(receipt, self.config.v4, self.book.read, self._decimals, self._block_logs)
+        self._check_owners(found, receipt, address)
         return found, shares
+
+    def _check_owners(self, positions, receipt, address):
+        """仓位在钱包名下，才能肯定是钱包自己的操作：发射台也会在用户买币的交易里替项目方建池。"""
+        minted, holders = set(), {}
+        for entry in receipt["logs"]:
+            topics = entry["topics"]
+            if len(topics) == 4 and topics[0] == TRANSFER_TOPIC:   # NFT 转移
+                key, giver = (entry["address"].lower(), str(int(topics[3], 16))), topics[1][-40:]
+                burned = not int(topics[2], 16)
+                holders[key] = "0x" + (giver if burned else topics[2][-40:]).lower()
+                if not int(giver, 16):
+                    minted.add(key)
+        missing = list(dict.fromkeys((p.manager, p.number) for p in positions
+                                     if p.number and (p.manager, p.number) not in holders))
+        if missing:
+            calls = [(manager, OWNER_OF + word(int(number))) for manager, number in missing]
+            try:
+                answers = self.book.read(calls, receipt["blockNumber"])
+            except HistoryPruned:
+                answers = self.book.read(calls)
+            holders.update((key, "0x" + answer[-40:].lower()) for key, answer in zip(missing, answers)
+                           if len(answer or "") == 66)
+        for p in positions:
+            key = p.manager, p.number
+            p.owned, p.opened = bool(p.number) and holders.get(key) == address, key in minted
 
     def _decimals(self, contract):
         return self.book.infos([contract])[contract].decimals if contract else self.config.native.decimals
@@ -1501,8 +1545,14 @@ class Chain:
             for key in ((token, sender, "out"), (token, recipient, "in")):
                 moved[key] = moved.get(key, 0) + amount
         self._learn_pools({pool for pool, *_ in events})
+        numbers = {}   # (仓位合约, 操作) -> [(编号, 数量)]
+        for entry in logs:
+            topics, data = entry["topics"], entry["data"][2:]
+            if len(topics) == 2 and topics[0] in NFT_EVENTS and len(data) == 192:
+                numbers.setdefault((entry["address"].lower(), NFT_EVENTS[topics[0]]), []).append((
+                    str(int(topics[1], 16)), [int(data[64:128], 16), int(data[128:], 16)]))
         found, shares = [], set()
-        for (pool, version, _, low, high), totals in events.items():
+        for (pool, version, owner, low, high), totals in events.items():
             if not self.pools.get(pool):
                 continue
             token0, token1, fee = self.pools[pool]
@@ -1516,13 +1566,19 @@ class Chain:
                 parts = [("add", added), ("remove", taken)]
             else:
                 # 撤出时先记账（Burn）再一起取走（Collect），多取的部分就是手续费
-                principal = [min(b, t) for b, t in zip(burned, taken)]
+                # 撤出后还没领取的，taken 是 0，本金以 burned 为准
+                principal = [min(b, t) for b, t in zip(burned, taken)] if any(taken) else burned
                 parts = [("add", added), ("remove", principal),
-                         ("collect", [t - p for t, p in zip(taken, principal)])]
+                         ("collect", [max(t - p, 0) for t, p in zip(taken, principal)])]
             prices = [None if tick is None or abs(tick) >= FULL_TICK else self._tick_price(tick, token0, token1)
                       for tick in (low, high)]
-            found += [Position(action, version, token0, token1, *amounts, fee, *prices)
-                      for action, amounts in parts if any(amounts)]
+            manager = "0x" + owner[-40:].lower() if owner else ""
+            for action, amounts in parts:
+                if any(amounts):
+                    known = numbers.get((manager, action), [("", amounts)])
+                    found.append(Position(
+                        action, version, token0, token1, *amounts, fee, *prices, manager=manager,
+                        number=next((n for n, x in known if x == amounts), known[0][0])))
         return found, sorted(shares)
 
     def _learn_pools(self, pools):
@@ -1936,6 +1992,7 @@ class Monitor:
         self._head = None                   # 上一轮钱包扫描到的区块
         self.started, self.caught_up = int(time.time()), False
         self._unmarked = {name: [] for name in self.names}   # 已发出、但还没能写进数据库的编号
+        self._adds = {n.name: {} for n in config.notifiers}   # 渠道 -> {仓位: 上次提醒加仓的时间}
         self._partial = {}                  # (渠道, 交易) -> 多张卡片的交易已经发出几张
         self._muted = {}                    # 发送失败的渠道 -> 什么时候再试
         self.beats, self._pruned_at = {}, float("-inf")
@@ -1954,6 +2011,8 @@ class Monitor:
         return amount < max(token.min_amount / 1000 if token else DUST, DUST)
 
     def notable(self, t):
+        if t.index == "lp":
+            return False  # 只是流动性操作的标记，没有实际进出
         token = self.token_of(t.contract)
         return t.amount >= token.min_amount if token else not self.is_dust(t.contract, t.amount)
 
@@ -1961,9 +2020,14 @@ class Monitor:
         """legs: 同一笔交易里的全部记录。有进有出的合并成一条买卖消息，其余逐条列出。"""
         watched = self.config.watched
         legs = [t for t in legs if t.visible and (t.sender in watched or t.recipient in watched)]
-        if not any(map(self.notable, legs)):
+        if not any(self.notable(t) or t.index == "lp" for t in legs):
             return []
-        texts, used, carded, liquidity = [], set(), set(), self.store.positions(legs[0].tx)
+        texts, used, carded, liquidity = [], set(), set(), {}
+        for tx in dict.fromkeys(t.tx for t in legs):
+            for address, (positions, shares) in self.store.positions(tx).items():
+                known = liquidity.setdefault(address, ([], []))
+                known[0].extend(positions)
+                known[1].extend(shares)
         symbols = {t.contract: t.symbol for t in legs}
         for address in dict.fromkeys(a for t in legs for a in (t.sender, t.recipient) if a in watched):
             mine = [i for i, t in enumerate(legs) if address in (t.sender, t.recipient)]
@@ -2116,47 +2180,96 @@ class Monitor:
         exact = all(map(matches, {**put, **taken}))
         others = {c: x for c, x in net.items() if c not in put and c not in taken}
         gained, spent = listing(net), listing(net, -1)
-        groups, cards = {}, []
-        for p in positions:
-            key = tuple(self.coin(t)[0] for t in (p.token0, p.token1)), p.version, p.fee
-            groups.setdefault(key, {}).setdefault(p.action, []).append(p)
-        for actions in groups.values():
-            if exact:
-                part = {action: listing(amounts(ps)) for action, ps in actions.items()}
-                fees = part.pop("collect", None) if "remove" in part else None
-                cards += [(action, actions[action], part[action], fees if action == "remove" else None)
-                          for action in ("remove", "collect", "add") if part.get(action)]
-            elif not cards:
-                action = "add" if spent else "remove" if "remove" in actions else "collect"
-                if action == "add" and (
-                        not any(amount * 2 >= put[c][1] for c, _, amount in spent if c in put)
-                        # V2 按比例存入，付出远多于池子收到的，是代币合约在转账时顺便加池
-                        or all(p.version == "V2" for p in positions) and any(
-                            amount > put[c][1] * 3 for c, _, amount in spent if c in put)
-                        or any(amount * 10 > put.get(c, ("", 0))[1] for c, _, amount in gained)):
-                    continue  # 池子里的币不是钱包付的，或者钱包拿到很多币：多半是发射台在发币、买币时建池
-                if action in actions and (spent or gained):
-                    cards = [(action, actions[action], spent or gained, None)]
+        # V2 没有编号，钱包收到或交回了 LP 份额就是自己的操作
+        owned = any(p.owned for p in positions) or any(c in shares for c, _, _ in got + paid)
+        count = len({t.tx for t in legs})
+        actions = {p.action for p in positions}
+        if owned and {"add", "remove"} <= actions:
+            return [self._moved(address, positions, listing(taken), listing(put), gained, spent, legs)]
+        cards, lines = [], []
+        if exact and net:
+            for action in ("remove", "collect", "add"):
+                ps = [p for p in positions if p.action == action]
+                items = listing(amounts(ps))
+                if action == "collect" and "remove" in actions or not items:
+                    continue  # 撤仓时一并领取的手续费，写在撤仓那一条里
+                if action == "add" and len(actions) == 1:
+                    items = [x for x in spent if x[0] in put]   # 以钱包实际付出的为准
+                cards.append((action, ps, items))
+        else:
+            action = "add" if "add" in actions and (spent or owned) else "remove" if "remove" in actions else "collect"
+            if action == "add" and not owned and (
+                    not any(amount * 2 >= put[c][1] for c, _, amount in spent if c in put)
+                    # V2 按比例存入，付出远多于池子收到的，是代币合约在转账时顺便加池
+                    or all(p.version == "V2" for p in positions) and any(
+                        amount > put[c][1] * 3 for c, _, amount in spent if c in put)
+                    or any(amount * 10 > put.get(c, ("", 0))[1] for c, _, amount in gained)):
+                return []  # 池子里的币不是钱包付的，或者钱包拿到很多币：多半是发射台在发币、买币时建池
+            if action not in actions or not (spent or gained or owned):
+                return []
+            ps, moved = [p for p in positions if p.action == action], listing(put if action == "add" else taken)
+            if not net and not moved:
+                return []  # 例如领取手续费时没有可领的
+            if not net:
+                where = "资金没有经过钱包" if action == "add" else "钱包没有收到，可能还没领取，或转给了别的地址"
+                lines = [f"{self.total(moved)}{self._about(moved)}", where]
+            elif action == "add":
+                lines = [f"净付出 {self.total(spent)}" + (
+                    f"，退回 {self.total(gained)}" if gained else self._about(spent))
+                         if spent else f"退回 {self.total(gained)}"]
+                lines += [f"实际入池 {self.total(moved)}"] if moved else []
+            else:
+                lines = [f"净收回 {self.total(gained)}{self._about(gained)}" if gained else ""]
+                lines += [f"另付 {self.total(spent)}"] if spent else []
+            cards = [(action, ps, None)]
         texts = []
-        for i, (action, ps, items, fees) in enumerate(cards):
-            lines, last = [self.total(items) + self._about(items, ps[0].version if exact else "")], i == len(cards) - 1
-            if fees:
-                lines.append(f"含手续费 {self.total(fees)}{self._about(fees)}")
-            if last and (extra := listing(others) if exact else gained if spent else []):
-                lines.append(f"{'另得' if exact else '退回'} {self.total(extra)}")
-            if last and exact and (extra := listing(others, -1)):
-                lines.append(f"另付 {self.total(extra)}")
-            pair = sorted((self.coin(t) for t in (ps[0].token0, ps[0].token1)), key=self.rank, reverse=True)
-            terms = [f"费率 {format(ps[0].fee.normalize(), 'f')}%"] if ps[0].fee else []
-            if ps[0].version != "V2":
-                ranges = list(dict.fromkeys(map(self._range, ps)))
-                terms.append(("" if ranges[0] == "全区间" else "区间 ") + ranges[0] if len(ranges) == 1 else f"{len(ranges)} 个价格区间")
-            lines += [" | ".join(terms)] if terms else []
-            lines += [self.contract_line(c, symbol) for c, symbol, _ in pair if c and c not in self.listed]
-            title = {"add": "添加 LP", "remove": "撤出 LP", "collect": "领取手续费"}[action]
-            names = " / ".join(html.escape(symbol, quote=False) for _, symbol, _ in pair)
-            texts.append(self.card(f"💧 <b>{title}</b>", address, lines, legs[0], f"   {names} · {ps[0].version}"))
+        for i, (action, ps, items) in enumerate(cards):
+            if items is not None:
+                lines = [self.total(items) + self._about(items, ps[0].version)]
+                fees = listing(amounts([p for p in positions if p.action == "collect"])) if action == "remove" else []
+                lines += [f"含手续费 {self.total(fees)}{self._about(fees)}"] if fees else []
+                if i == len(cards) - 1:
+                    lines += [f"另得 {self.total(extra)}"] if (extra := listing(others)) else []
+                    lines += [f"另付 {self.total(extra)}"] if (extra := listing(others, -1)) else []
+            title = {"add": "LP 开仓" if any(p.opened for p in ps) else "LP 加仓",
+                     "remove": "LP 撤仓", "collect": "领取手续费"}[action]
+            title += f"（合并 {count} 笔）" if count > 1 else ""
+            texts.append(self._lp_card(title, address, list(filter(None, lines)), ps, legs[-1 if count > 1 else 0]))
         return texts
+
+    def _moved(self, address, positions, taken, put, gained, spent, legs):
+        """挪仓：在同一笔交易里撤出旧仓位、存入新仓位。"""
+        lines = [f"撤出 {self.total(taken)}{self._about(taken)}" if taken else "",
+                 f"投入 {self.total(put)}{self._about(put)}" if put else "",
+                 f"净收回 {self.total(gained)}" if gained else "", f"净付出 {self.total(spent)}" if spent else ""]
+        old, new = ([p for p in positions if (p.action == "add") == added] for added in (False, True))
+        return self._lp_card("LP 挪仓", address, list(filter(None, lines)), new, legs[0], old)
+
+    def _lp_card(self, title, address, lines, positions, sample, old=()):
+        """流动性卡片。positions 决定显示的币对、费率和区间，old 是挪仓前的仓位。"""
+        def pair(p):
+            return sorted((self.coin(t) for t in (p.token0, p.token1)), key=self.rank, reverse=True)
+
+        def names(p):
+            return " / ".join(html.escape(symbol, quote=False) for _, symbol, _ in pair(p))
+
+        first = positions[0]
+        before, heading = ("、".join(dict.fromkeys(map(names, ps))) for ps in (old, positions))
+        if before and before != heading:
+            heading = f"{before} → {heading}"
+        numbers = [list(dict.fromkeys(f"#{p.number}" for p in ps if p.number)) for ps in (old, positions)]
+        steps = [" ".join(n) for n in numbers if n]
+        terms = [f"仓位 {' → '.join(dict.fromkeys(steps))}"] if steps else []
+        fees = dict.fromkeys(f"{format(p.fee.normalize(), 'f')}%" for p in positions if p.fee)
+        terms += [f"费率 {'、'.join(fees)}"] if fees else []
+        if first.version != "V2":
+            ranges = list(dict.fromkeys(map(self._range, positions)))
+            terms.append(("" if ranges[0] == "全区间" else "区间 ") + ranges[0] if len(ranges) == 1 else
+                         f"{len(ranges)} 个价格区间")
+        lines += [" | ".join(terms)] if terms else []
+        coins = dict.fromkeys((c, symbol) for p in positions for c, symbol, _ in pair(p))
+        lines += [self.contract_line(c, symbol) for c, symbol in list(coins)[:4] if c and c not in self.listed]
+        return self.card(f"💧 <b>{title}</b>", address, lines, sample, f"   {heading} · {first.dex or first.version}")
 
     def _v4_fees(self, positions, net):
         """V4 撤出时会自动带出手续费，事件里没有金额。钱包比本金多收到的就是手续费。"""
@@ -2175,7 +2288,7 @@ class Monitor:
         action = "collect"
         if removed and not any(p.amount0 or p.amount1 for p in removed):
             action = "remove"  # 不知道当时的价格，分不清本金和手续费，合在一起显示
-        rest = [p for p in positions if p.amount0 or p.amount1]
+        rest = [p for p in positions if (p.amount0 or p.amount1) and p.action != "collect" or p.version != "V4"]
         return rest + [replace(sample, action=action, amount0=max(extra[0], 0), amount1=max(extra[1], 0))]
 
     def _about(self, items, version=""):
@@ -2415,9 +2528,9 @@ class Monitor:
             after = (t.block, t.tx, ident)
             groups.sort(key=lambda group: (group[0][2].block, group[0][0]))  # 同一区块内按入库先后
             cards = []   # [(文字, 所属交易, 随它一起标记为已发送的编号)]
+            groups, adds = self._merge_adds(notifier.name, [
+                group for group in groups if all(ready(created_at, t) for _, created_at, t in group)])
             for group in groups:
-                if not all(ready(created_at, t) for _, created_at, t in group):
-                    continue
                 try:
                     texts = self.describe([t for _, _, t in group])
                 except sqlite3.Error:
@@ -2436,11 +2549,31 @@ class Monitor:
                     self._unmarked[notifier.name] += ids
             self._save_sent(notifier.name)
             self._send_cards(notifier, cards)
+            self._adds[notifier.name].update(dict.fromkeys(adds, time.monotonic()))
             if not full:
                 break
         if quiet:
             log.info("[%s] 通知 %s: 过滤了 %d 笔小额或疑似垃圾代币的交易",
                      self.config.chain_name, notifier.name, quiet)
+
+    def _merge_adds(self, name, groups):
+        """同一仓位短时间内多次加仓：第一次马上提醒，其余的攒够一分钟再合并成一条。
+
+        返回 (现在要发送的交易, 其中的加仓)。中途撤仓或挪仓时，攒着的先发出去，保持先后次序。
+        """
+        result, waiting, now = [], {}, time.monotonic()
+        recent = self._adds[name] = {k: at for k, at in self._adds[name].items() if now - at < MERGE_SECONDS}
+        for group in groups:
+            keys = {(address, p.manager, p.number): p.action
+                    for address, (positions, _) in self.store.positions(group[0][2].tx).items()
+                    for p in positions if p.owned}
+            if len(keys) == 1 and set(keys.values()) == {"add"}:
+                waiting.setdefault(next(iter(keys)), []).extend(group)
+                continue
+            result += [waiting.pop(key) for key in keys if key in waiting] + [group]
+        ready = [key for key in waiting if key not in recent]
+        result += [waiting[key] for key in ready]
+        return sorted(result, key=lambda group: (group[0][2].block, group[0][0])), ready
 
     def _send_cards(self, notifier, cards):
         """平时一条提醒一条消息；积压较多时合并，免得超出渠道的发送频率。"""

@@ -189,7 +189,7 @@ class FakeChain:
         if method == "eth_getTransactionReceipt":
             block, position, t = next((b, i, t) for b, txs in self.txs.items()
                                       for i, t in enumerate(txs) if t["hash"] == params[0])
-            return {"status": hex(t["ok"]), "gasUsed": hex(21000),
+            return {"status": hex(t["ok"]), "blockNumber": hex(block), "gasUsed": hex(21000),
                     **({"effectiveGasPrice": hex(10**9)} if self.gas_price else {}),
                     "logs": [e for i, e in self.logs(block) if i == position]}
         n = number(params[1])
@@ -2185,7 +2185,7 @@ class LiquidityTest(Base):
                 for step in rounds if order == "wallet" else rounds[::-1]:
                     self.assertTrue(step())
                 lines = self.lines(monitor)
-                self.assertEqual(lines[1:4], ["💧 添加 LP · BSC   BNB / USDT · V3",
+                self.assertEqual(lines[1:4], ["💧 LP 加仓 · BSC   BNB / USDT · V3",
                                               "2.5 BNB + 1,500 USDT  ≈ $3,000", "费率 0.3% | 区间 $500–720"])
 
     def test_range_direction_and_full_range(self):
@@ -2206,7 +2206,7 @@ class LiquidityTest(Base):
         self.event(h, m.V3_BURN, 1.25 * BNB, 750 * BNB)
         self.event(h, m.V3_COLLECT, 1.27 * BNB, 768 * BNB)
         self.assertEqual(self.lines(monitor)[1:5], [
-            "💧 撤出 LP · BSC   BNB / USDT · V3", "1.25 BNB + 750 USDT  ≈ $1,500",
+            "💧 LP 撤仓 · BSC   BNB / USDT · V3", "1.25 BNB + 750 USDT  ≈ $1,500",
             "含手续费 0.02 BNB + 18 USDT  ≈ $30", "费率 0.3% | 区间 $500–720"])
 
     def test_collect_with_farm_reward(self):
@@ -2225,7 +2225,7 @@ class LiquidityTest(Base):
             (USDT, ROUTER, self.PAIR, 1500), (WBNB, ROUTER, self.PAIR, 2.5)])
         self.event(h, m.V3_MINT, 2.5 * BNB, 1500 * BNB)
         self.assertEqual(self.lines(monitor)[1:3], [
-            "💧 添加 LP · BSC   BNB / USDT · V3", "3,000 USDT  ≈ $3,000"])
+            "💧 LP 加仓 · BSC   BNB / USDT · V3", "净付出 3,000 USDT  ≈ $3,000"])
 
     def test_rebalance_shows_both_steps(self):
         monitor = self.lp()
@@ -2235,7 +2235,7 @@ class LiquidityTest(Base):
         self.event(h, m.V3_COLLECT, 0, 1000 * BNB)
         self.event(h, m.V3_MINT, 0, 900 * BNB, low=100, high=200)
         self.assertTrue(monitor.tick())
-        self.assertEqual([m.plain(x).split("\n")[1][:7] for x in self.rec.messages], ["💧 撤出 LP", "💧 添加 LP"])
+        self.assertEqual([m.plain(x).split("\n")[1][:7] for x in self.rec.messages], ["💧 LP 撤仓", "💧 LP 加仓"])
 
     def test_v2_hides_the_share_token(self):
         zero = "0x" + "0" * 40
@@ -2248,9 +2248,9 @@ class LiquidityTest(Base):
         self.event(h, m.V2_BURN, 90 * 10 ** 9, 60 * BNB)
         self.assertTrue(monitor.tick())
         added, removed = (m.plain(x).split("\n") for x in self.rec.messages)
-        self.assertEqual(added[1:4], ["💧 添加 LP · BSC   MEME / USDT · V2",
+        self.assertEqual(added[1:4], ["💧 LP 加仓 · BSC   MEME / USDT · V2",
                                       "100 MEME + 50 USDT  ≈ $100", "费率 0.3%"])
-        self.assertEqual(removed[1:3], ["💧 撤出 LP · BSC   MEME / USDT · V2", "90 MEME + 60 USDT  ≈ $120"])
+        self.assertEqual(removed[1:3], ["💧 LP 撤仓 · BSC   MEME / USDT · V2", "90 MEME + 60 USDT  ≈ $120"])
 
     def test_forged_and_malformed_events_are_ignored(self):
         monitor = self.lp()
@@ -2280,13 +2280,13 @@ class LiquidityTest(Base):
         monitor = self.v4("remove", 1.25, 750)
         self.fake.tx(110, ME, self.NPM, internal=[(ME, 1.27)], tokens=[(USDT, POOL, ME, 768)])
         lines = self.lines(monitor)
-        self.assertIn("💧 撤出 LP · BSC   BNB / USDT · V4", lines)
+        self.assertIn("💧 LP 撤仓 · BSC   BNB / USDT · V4", lines)
         self.assertIn("1.25 BNB + 750 USDT  ≈ $1,500", lines)
         self.assertIn("含手续费 0.02 BNB + 18 USDT  ≈ $30", lines)
         self.assertIn("费率 0.3% | 区间 $500–720", lines)
 
     def test_v4_collect_and_unknown_principal(self):
-        for action, title in (("collect", "领取手续费"), ("remove", "撤出 LP")):
+        for action, title in (("collect", "领取手续费"), ("remove", "LP 撤仓")):
             with self.subTest(action):
                 database = self.again(action)
                 monitor = self.v4(action, 0, 0)  # 撤出时读不到历史价格，本金未知
@@ -2337,16 +2337,172 @@ class LiquidityTest(Base):
             (USDT, self.PAIR, ROUTER, 500), (USDT, ROUTER, self.PAIR, 495), (USDT, ROUTER, ME, 5)])
         self.event(h, m.V3_COLLECT, 0, 500 * BNB)                   # 替金库复投，自己只拿到跑腿费
         self.event(h, m.V3_MINT, 0, 495 * BNB)
-        self.assertEqual(self.lines(monitor)[1:3], ["💧 领取手续费 · BSC   BNB / USDT · V3", "5 USDT  ≈ $5"])
+        self.assertEqual(self.lines(monitor)[1:3], ["💧 领取手续费 · BSC   BNB / USDT · V3", "净收回 5 USDT  ≈ $5"])
 
     def test_positions_survive_restart_and_are_pruned(self):
         monitor = self.lp()
         self.add()
         self.assertTrue(monitor.wallet_round())
         monitor = self.build(start_block=None, contacts={})
-        self.assertIn("添加 LP", self.lines(monitor)[1])
+        self.assertIn("LP 加仓", self.lines(monitor)[1])
         monitor.store.prune(int(time.time()) + 10)
         self.assertEqual(monitor.store.db.execute("SELECT COUNT(*) FROM positions").fetchone(), (0,))
+
+
+class PositionTest(LiquidityTest):
+    """按仓位归属识别。对应用户反馈的问题单：用自己的工具合约加池子，被误报成买卖。"""
+    INC, DEC, COL = list(m.NFT_EVENTS)
+
+    def lp(self, owner=ME, **changes):
+        monitor = super().lp(token0=MEME, token1=USDT, **changes)
+        self.owner, real = owner, self.fake.call
+        self.fake.call = lambda to, data: (
+            "0x" + m.word(self.owner) if to == self.NPM and data[:10] == m.OWNER_OF else real(to, data))
+        return monitor
+
+    def nft(self, h, signature, number, *amounts):
+        self.fake.raw_logs.setdefault(h, []).append({
+            "address": self.NPM, "topics": [signature, "0x" + m.word(number)],
+            "data": "0x" + m.word(1) + "".join(m.word(int(x)) for x in amounts)})
+
+    def tool_add(self, block, paid, back, pooled=(0, 1.6), number=7):
+        """工具合约先换币，再把一部分存进池子，零头退回钱包。paid、back: (代币, 数量)。"""
+        amounts = int(pooled[0] * 10**9), int(pooled[1] * BNB)
+        h = self.fake.tx(block, ME, ROUTER, tokens=[
+            (paid[0], ME, ROUTER, paid[1]), (back[0], ROUTER, ME, back[1]),
+            *[(token, ROUTER, self.PAIR, x) for token, x in zip((MEME, USDT), pooled) if x]])
+        self.event(h, m.V3_MINT, *amounts)
+        self.nft(h, self.INC, number, *amounts)
+        return h
+
+    def cards(self):
+        return [m.plain(x).split("\n") for x in self.rec.messages]
+
+    def test_adding_through_a_tool_contract_is_not_a_trade(self):
+        for owner, title in ((ME, "💧 LP 加仓"), (OTHER, "🟢 买入")):   # 发射台替别人建池，仍按买卖显示
+            with self.subTest(title):
+                self.again(title)
+                (Path(self.dir.name) / "t.db").unlink(missing_ok=True)
+                monitor = self.lp(owner=owner)
+                self.tool_add(110, (USDT, 232.7), (MEME, 1805.36))
+                lines = self.lines(monitor)
+                self.assertTrue(lines[1].startswith(title), lines)
+                if owner == ME:
+                    self.assertEqual(lines[2:4], ["净付出 232.7 USDT，退回 1,805.36 MEME", "实际入池 1.6 USDT"])
+                    self.assertTrue(lines[4].startswith("仓位 #7 | 费率 0.3%"))
+                    self.assertFalse(any("均价" in line for line in lines))
+                monitor.store.db.close()
+
+    def test_new_position_and_owner_known_from_the_mint(self):
+        monitor = self.lp(owner=OTHER)   # 收据里就能看出归属，不用再查
+        h = self.tool_add(110, (USDT, 100), (MEME, 5))
+        zero = "0x" + "0" * 40
+        self.fake.raw_logs[h].append({"address": self.NPM, "data": "0x", "topics": [
+            m.TRANSFER_TOPIC, "0x" + m.word(zero), "0x" + m.word(ME), "0x" + m.word(7)]})
+        self.assertTrue(self.lines(monitor)[1].startswith("💧 LP 开仓"))
+
+    def test_moving_a_position_without_wallet_flows(self):
+        monitor = self.lp()
+        h = self.fake.tx(110, ME, ROUTER, tokens=[(USDT, self.PAIR, ROUTER, 2736), (USDT, ROUTER, self.PAIR, 2730)])
+        self.event(h, m.V3_BURN, 0, 2736 * BNB)
+        self.event(h, m.V3_COLLECT, 0, 2736 * BNB)
+        self.event(h, m.V3_MINT, 0, 2730 * BNB, low=100, high=200)
+        for signature, number, amount in ((self.DEC, 7, 2736), (self.COL, 7, 2736), (self.INC, 8, 2730)):
+            self.nft(h, signature, number, 0, amount * BNB)
+        lines = self.lines(monitor)
+        self.assertEqual(lines[1:4], ["💧 LP 挪仓 · BSC   MEME / USDT · V3", "撤出 2,736 USDT  ≈ $2,736",
+                                      "投入 2,730 USDT  ≈ $2,730"])
+        self.assertTrue(lines[4].startswith("仓位 #7 → #8 | "))
+
+    def test_withdrawal_not_collected_yet(self):
+        monitor = self.lp()
+        h = self.fake.tx(110, ME, self.NPM)
+        self.event(h, m.V3_BURN, 0, 50 * BNB)
+        self.nft(h, self.DEC, 7, 0, 50 * BNB)
+        self.assertEqual(self.lines(monitor)[1:4], [
+            "💧 LP 撤仓 · BSC   MEME / USDT · V3", "50 USDT  ≈ $50",
+            "钱包没有收到，可能还没领取，或转给了别的地址"])
+
+    def test_collecting_nothing_is_silent(self):
+        monitor = self.lp()
+        h = self.fake.tx(110, ME, self.NPM, tokens=[(USDT, ROUTER, self.PAIR, 50)])
+        self.event(h, m.V3_MINT, 0, 50 * BNB)
+        self.nft(h, self.INC, 7, 0, 50 * BNB)
+        self.assertEqual(self.lines(monitor)[2:4], ["50 USDT  ≈ $50", "资金没有经过钱包"])
+        legs = [t for _, _, t in monitor.store.pending("none", (-1, "", 0))]
+        with mock.patch.object(monitor.store, "positions", return_value={ME: ([m.Position(
+                "collect", "V4", MEME, USDT, 0, 0, None, None, None, number="7", owned=True)], [])}):
+            self.assertEqual(monitor.describe(legs), [])
+
+    def test_v2_tool_with_change_is_an_add_when_the_wallet_gets_the_shares(self):
+        for shares, title in ((3, "💧 LP 加仓"), (0, "🟢 买入")):
+            with self.subTest(title):
+                self.again(title)
+                (Path(self.dir.name) / "t.db").unlink(missing_ok=True)
+                monitor = self.lp()
+                h = self.fake.tx(110, ME, ROUTER, tokens=[
+                    (USDT, ME, ROUTER, 200), (MEME, ROUTER, ME, 900), (USDT, ROUTER, self.PAIR, 5),
+                    (MEME, ROUTER, self.PAIR, 40), *([(self.PAIR, "0x" + "0" * 40, ME, shares)] if shares else [])])
+                self.event(h, m.V2_MINT, 40 * 10**9, 5 * BNB)
+                self.assertTrue(self.lines(monitor)[1].startswith(title), self.rec.messages)
+                monitor.store.db.close()
+
+    def test_withdrawing_from_two_pools_names_both(self):
+        monitor, other = self.lp(), "0x" + "78" * 20
+        real = self.fake.call
+        self.fake.call = lambda to, data: "0x" + {m.TOKEN0: m.word(WBNB), m.TOKEN1: m.word(USDT), m.POOL_FEE: m.word(
+            500)}[data] if to == other and data in (m.TOKEN0, m.TOKEN1, m.POOL_FEE) else real(to, data)
+        h = self.fake.tx(110, ME, self.NPM, tokens=[(USDT, self.PAIR, ME, 90), (USDT, other, ME, 10)])
+        for pool, amount in ((self.PAIR, 90), (other, 10)):
+            self.event(h, m.V3_BURN, 0, amount * BNB, pool=pool)
+            self.event(h, m.V3_COLLECT, 0, amount * BNB, pool=pool)
+        lines = self.lines(monitor)
+        self.assertEqual(lines[1:3], ["💧 LP 撤仓 · BSC   MEME / USDT、BNB / USDT · V3", "100 USDT  ≈ $100"])
+        self.assertIn("费率 0.3%、0.05%", lines[3])
+
+    def test_repeated_adds_are_merged_after_a_minute(self):
+        monitor = self.lp()
+        self.tool_add(110, (USDT, 100), (MEME, 10))
+        self.assertTrue(monitor.tick())
+        self.assertEqual([lines[1][:7] for lines in self.cards()], ["💧 LP 加仓"])   # 第一次马上提醒
+        for block, paid, back in ((165, (USDT, 230), (MEME, 1800)), (170, (MEME, 1790), (USDT, 160)),
+                                  (175, (USDT, 160), (MEME, 90))):
+            self.tool_add(block, paid, back)
+        other = self.fake.tx(176, OTHER, ME, 2)
+        self.fake.head = 190
+        self.assertTrue(monitor.tick())
+        self.assertEqual(len(self.rec.messages), 2)   # 加仓先攒着，不影响其他提醒
+        self.assertIn(other, self.rec.messages[1])
+        for adds in monitor._adds.values():
+            adds.update({key: at - m.MERGE_SECONDS for key, at in adds.items()})
+        monitor.deliver()
+        self.assertEqual(len(self.rec.messages), 3)
+        lines = self.cards()[2]
+        self.assertEqual(lines[1:4], ["💧 LP 加仓（合并 3 笔） · BSC   MEME / USDT · V3",
+                                      "净付出 230 USDT，退回 100 MEME", "实际入池 4.8 USDT"])
+        monitor.deliver()
+        self.assertEqual(len(self.rec.messages), 3)
+
+    def test_waiting_adds_go_out_before_a_withdrawal(self):
+        monitor = self.lp()
+        for block in (110, 170):
+            self.fake.head = block + 12
+            self.tool_add(block, (USDT, 100), (MEME, 10))
+            self.assertTrue(monitor.tick())
+        self.assertEqual(len(self.rec.messages), 1)
+        h = self.fake.tx(190, ME, self.NPM, tokens=[(USDT, self.PAIR, ME, 90)])
+        self.event(h, m.V3_BURN, 0, 90 * BNB)
+        self.event(h, m.V3_COLLECT, 0, 90 * BNB)
+        self.nft(h, self.DEC, 7, 0, 90 * BNB)
+        self.nft(h, self.COL, 7, 0, 90 * BNB)
+        self.fake.head = 210
+        self.assertTrue(monitor.tick())
+        self.assertEqual([lines[1][:7] for lines in self.cards()], ["💧 LP 加仓", "💧 LP 加仓", "💧 LP 撤仓"])
+
+
+for _name in [n for n in dir(LiquidityTest) if n.startswith("test_")]:   # 只借用辅助方法，不重复跑父类的测试
+    if _name not in vars(PositionTest):
+        setattr(PositionTest, _name, None)
 
 
 class HttpTest(unittest.TestCase):
