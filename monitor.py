@@ -106,6 +106,7 @@ LIQUIDITY_TTL = 3600      # 有流动性的结果缓存多久（秒）
 NO_LIQUIDITY_TTL = 300    # 没有流动性的结果缓存多久，新币随时可能加池子
 RETRY_SECONDS = 15        # 某个通知渠道发送失败后，多久再试
 HOLD_SECONDS = 120        # 一笔交易的记录没凑齐时，入库后最多等多久再通知
+MASS_TRANSFERS = 100      # 一笔交易把同一种未知代币转给这么多个地址，视为群发空投
 DUST = Decimal("1e-9")    # 低于这个数量的代币视为粉尘
 GIVE_UP_SECONDS = 1800    # 一个地址持续定位失败这么久后，放弃明细，改报余额净变动
 PENDING_LIMIT = 500
@@ -713,7 +714,8 @@ class Nodes:
             if len(part) > 1 and BATCH.search(text):
                 raise BatchTooLarge(text) from None
             # 有的节点用 HTTP 4xx 表达"历史已清理"或"跨度过大"
-            refused = re.search(r"HTTP 4(?!29)\d\d: (.*)", text, re.S)
+            # 413 是请求本身太长（监控的地址多时会遇到），缩小区块范围没有用，直接换节点
+            refused = re.search(r"HTTP 4(?!29|13)\d\d: (.*)", text, re.S)
             error = classify(refused[1]) if refused else None
             raise (type(error)(text) if isinstance(error, (HistoryPruned, RangeTooLarge)) else e) from None
         replies = reply if isinstance(reply, list) else [reply]
@@ -1295,6 +1297,8 @@ class Chain:
         trusted = [parsed[0] in self.book.listed or (
             origin in self.config.watched and origin in parsed[1:3]) for _, parsed, origin, _ in items]
         liquid = self.book.liquid({item[1][0] for item, ok in zip(items, trusted) if not ok})
+        mass = self._mass_airdrops([(item[0]["transactionHash"], item[1][0]) for item, ok in zip(items, trusted)
+                                    if not ok and item[1][0] in liquid])
         infos, found = self.book.infos({parsed[0] for _, parsed, _, _ in items}), []
         for (entry, (contract, sender, recipient, amount), _, timestamp), ok in zip(items, trusted):
             token = infos[contract]
@@ -1302,8 +1306,16 @@ class Chain:
                 entry["transactionHash"], str(int(entry["logIndex"], 16)),
                 int(entry["blockNumber"], 16), timestamp, token.symbol,
                 Decimal(amount).scaleb(-(token.decimals or 0)), sender, recipient, contract,
-                ok or contract in liquid, whole))
+                ok or contract in liquid and (entry["transactionHash"], contract) not in mass, whole))
         return found
+
+    def _mass_airdrops(self, pairs):
+        """返回 [(交易, 代币)] 中属于群发空投的。垃圾币也会建一个真的池子，只看流动性拦不住。"""
+        hashes = list(dict.fromkeys(tx for tx, _ in pairs))
+        receipts = dict(zip(hashes, self._receipts(hashes)))
+        return {(tx, contract) for tx, contract in pairs if sum(
+            entry["address"].lower() == contract and entry["topics"][:1] == [TRANSFER_TOPIC]
+            for entry in receipts[tx]["logs"]) >= MASS_TRANSFERS}
 
     # ---- 钱包：盯余额和交易序号，有变化再定位到具体区块，读取其中的交易
 

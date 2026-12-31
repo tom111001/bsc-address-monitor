@@ -1756,6 +1756,35 @@ class ChainsTest(Base):
         self.assertIn("转入 · 乙\n3 BNB", self.plain)
 
 
+class ServerTest(Base):
+    """在用户服务器上实际遇到的问题。"""
+
+    def test_mass_airdrop_with_a_real_pool_is_hidden(self):
+        crowd = [(MEME, MEME, f"0x{i + 0x900:040x}", 5) for i in range(m.MASS_TRANSFERS)]
+        monitor = self.start()
+        self.fake.tx(110, OTHER, MEME, tokens=[*crowd, (MEME, MEME, ME, 5)])
+        self.fake.tx(111, OTHER, ROUTER, tokens=[(MEME, OTHER, ME, 7)])        # 普通转账照常提醒
+        self.fake.tx(112, ME, ROUTER, tokens=[*crowd, (MEME, POOL, ME, 9)])    # 自己操作的照常提醒
+        self.assertTrue(monitor.tick())
+        text = "\n".join(map(m.plain, self.rec.messages))
+        self.assertNotIn("5 MEME", text)
+        self.assertIn("7 MEME", text)
+        self.assertIn("9 MEME", text)
+        self.assertEqual([row[2] for row in monitor.store.hidden(0)], [1])
+
+    def test_request_body_too_long_switches_node_without_shrinking_the_span(self):
+        other = "http://logs2"
+        monitor = self.start(paid="", free_logs=[FREE2, other])
+        self.fake.history[other] = 10**9
+        self.fake.fail = lambda url, method, params: (
+            m.SourceError("logs2 HTTP 413: Payload Too Large") if method == "eth_getLogs" and url == other else None)
+        self.fake.token(110, OTHER, ME, 5)
+        for self.fake.head in range(160, 164):
+            self.assertTrue(monitor.log_round())
+        self.assertEqual(monitor.chain.span, {})
+        self.assertEqual(sum(url == other and name == "eth_getLogs" for url, name in self.fake.calls), 1)
+
+
 class CardReviewTest(Base):
     """最后一轮审查中发现并复现过的问题。"""
 

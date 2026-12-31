@@ -17,7 +17,6 @@ free = [
   "https://rpc.mainnet.chain.robinhood.com",
   "https://robinhood-rpc.publicnode.com",
   "https://robinhood-mainnet-rpc.blockreq.com/v1/rpc/public",
-  "https://robinhood.rpc.blxrbdn.com",
   "https://robinhood.rpc.pinax.network",
   "https://robinhood-chain.gateway.tenderly.co",
 ]
