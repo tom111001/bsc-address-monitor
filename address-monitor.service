@@ -1,0 +1,22 @@
+[Unit]
+Description=BSC address monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=addrmon
+Group=addrmon
+WorkingDirectory=/opt/address-monitor
+EnvironmentFile=/opt/address-monitor/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/address-monitor/monitor.py run
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/address-monitor
+
+[Install]
+WantedBy=multi-user.target
