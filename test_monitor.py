@@ -2713,6 +2713,22 @@ class HttpTest(unittest.TestCase):
             bot.send("hi")
         self.assertEqual(len(self.requests), 3)
 
+    def test_bark(self):
+        self.replies = [(200, {"code": 200}), (200, {"code": 400})]
+        bark = m.Bark({"type": "bark", "key": "K", "api_base": self.url,
+                       "only_labels": ["高费选手1"]}, self.http)
+        bark.send("<b>高费选手1</b> 买入\n第二行")
+        path, body = self.requests[0]
+        self.assertEqual(path, "/push")
+        self.assertEqual((body["device_key"], body["title"], body["group"]),
+                         ("K", "高费选手1 买入", "Muse"))
+        self.assertEqual(body["body"], "高费选手1 买入\n第二行")
+        with self.assertRaises(m.SourceError):
+            bark.send("hi")
+        self.assertTrue(bark.wants({"高费选手1", "别人"}))
+        self.assertFalse(bark.wants({"别人"}))
+        self.assertTrue(m.Bark({"type": "bark", "key": "K"}, self.http).wants({"别人"}))
+
 
 if __name__ == "__main__":
     unittest.main()

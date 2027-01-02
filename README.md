@@ -139,6 +139,11 @@ python3 monitor.py hidden
 2. 给机器人发一条消息，打开 `https://api.telegram.org/bot<token>/getUpdates`，找到 `chat` 里的 `id`。
 3. 设置环境变量 `TELEGRAM_TOKEN` 和 `TELEGRAM_CHAT_ID`，并把配置里 telegram 的 `enabled` 改为 `true`。
 
+## 接入 Bark
+
+在 `.env` 里设置 `BARK_KEY`，把配置里 bark 的 `enabled` 改为 `true`，即可与 Telegram 同时推送。
+`only_labels = ["某个标签"]` 只推这些标签地址的交易（系统告警不推）；不写则全部推送。
+
 ## 工作原理
 
 - **钱包**：每轮用一次合约调用（Multicall3）查完所有地址的余额，每 10 秒核对一次交易序号。有变化就定位到具体区块，

@@ -1896,6 +1896,15 @@ class Notifier:
     def __init__(self, raw, http=None):
         self.raw, self.name = raw, raw.get("name", raw["type"])
         self.http = http
+        labels = raw.get("only_labels") or []
+        if not isinstance(labels, list) or not all(isinstance(x, str) for x in labels):
+            raise ConfigError(f"通知 {raw['type']} 的 only_labels 必须是标签列表")
+        self.only_labels = set(labels)
+
+    def wants(self, labels):
+        """only_labels 为空时全收；否则只收这些标签地址的交易。"""
+        only = getattr(self, "only_labels", None)
+        return not only or bool(only & set(labels))
 
     def send(self, text):
         raise NotImplementedError
@@ -1929,7 +1938,23 @@ class Telegram(Notifier):
             raise SourceError(f"Telegram 拒绝了消息: {reply}")
 
 
-NOTIFIERS = {"console": (Console, ()), "telegram": (Telegram, ("token", "chat_id"))}
+class Bark(Notifier):
+    def __init__(self, raw, http=None):
+        super().__init__(raw, http or Http(min_interval=0.5, attempts=3, timeout=30))
+
+    def send(self, text):
+        base = self.raw.get("api_base", "https://api.day.app")
+        body = plain(text)
+        title = body.split("\n", 1)[0].strip()[:60] or "地址监控"
+        message = {"device_key": self.raw["key"], "title": title, "body": body,
+                   "group": self.raw.get("group", "Muse")}
+        reply = self.http.json(f"{base}/push", message)
+        if not isinstance(reply, dict) or reply.get("code") != 200:
+            raise SourceError(f"Bark 拒绝了消息: {reply}")
+
+
+NOTIFIERS = {"console": (Console, ()), "telegram": (Telegram, ("token", "chat_id")),
+             "bark": (Bark, ("key",))}
 
 
 def make_notifier(raw):
@@ -2505,6 +2530,8 @@ class Monitor:
                 if ready(created_at, t):
                     self.store.adopt(ident, t)
             notices = self.notices[notifier.name]
+            if getattr(notifier, "only_labels", None):
+                notices.clear()  # 只看特定地址的渠道不收系统告警
             while notices and not self.stop.is_set():
                 notice = notices.popleft()
                 try:
@@ -2531,6 +2558,13 @@ class Monitor:
             groups, adds = self._merge_adds(notifier.name, [
                 group for group in groups if all(ready(created_at, t) for _, created_at, t in group)])
             for group in groups:
+                ids = [ident for ident, _, _ in group]
+                labels = {self.config.watched[a] for _, _, t in group
+                          for a in (t.sender, t.recipient) if a in self.config.watched}
+                if not getattr(notifier, "wants", lambda _: True)(labels):
+                    quiet += 1
+                    self._unmarked[notifier.name] += ids  # 不属于这个渠道，标记已处理免得堵队列
+                    continue
                 try:
                     texts = self.describe([t for _, _, t in group])
                 except sqlite3.Error:
@@ -2539,7 +2573,6 @@ class Monitor:
                     log.exception("无法整理交易 %s", group[0][2].tx)
                     texts = [f"⚠️ 有一笔 {self.config.chain_name} 交易无法正常显示\n"
                              + link(self.config.tx_url.replace("{tx}", group[0][2].tx), "查看交易")]
-                ids = [ident for ident, _, _ in group]
                 if texts:
                     # 整笔交易的卡片都发完，才算已发送。上次发到一半的，接着发剩下的
                     skip = min(self._partial.get((notifier.name, ids[0]), 0), len(texts) - 1)

@@ -40,6 +40,13 @@ enabled = false             # 接 TG 时改为 true，并在 .env 里填写下�
 token = "${TELEGRAM_TOKEN}"
 chat_id = "${TELEGRAM_CHAT_ID}"
 
+[[notifiers]]
+type = "bark"               # Bark 推送（iOS），与 telegram 同时发送
+enabled = false             # 接 Bark 时改为 true，并在 .env 里填写 BARK_KEY
+key = "${BARK_KEY}"
+# group = "Muse"          # Bark 分组，默认 Muse
+# only_labels = ["示例地址"] # 只推这些标签地址的交易；不写则全部推送
+
 # ---------- 付费节点（可选），每条链单独一个地址 ----------
 # 定时核对代币日志，补上免费节点漏掉的。把完整地址（含密钥）写进 .env，再去掉对应行的 #
 
